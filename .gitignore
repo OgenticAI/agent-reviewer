@@ -13,3 +13,6 @@ coverage/
 # defaults here; an explicit --into elsewhere is the operator's responsibility.
 work/
 *.subject.json
+
+# Added by the OgenticAI factory kit sync (agent-factory)
+.claude/worktrees/

@@ -58,6 +58,7 @@ import { renderLintComment } from "./render/lint-comment.js";
 import { classifySkip, renderSkipComment } from "./render/skip-comment.js";
 import { decideSkipGate, parseChecklistPolicy } from "./pr/protection/skip-gate.js";
 import { LINT_COMMENT_MARKER, REVIEWER_VERSION } from "./version.js";
+import { adjudicationModel, reviewModel, samplingFor, shortCallSettings, triageModel } from "./models.js";
 import {
   applyOverride,
   CHECK_NAME,
@@ -1018,7 +1019,10 @@ function makeGithubReader(octokit: Octokit): GithubReader {
  * enter the context and the model now narrates its investigation, so the old
  * ceiling truncated verdicts mid-JSON on anything but a short checklist.
  */
-const MAX_OUTPUT_TOKENS = 8192;
+// Current models think by default and thinking counts against this cap, so it
+// sits higher than the old 8192, which assumed no thinking. Stays
+// under the SDK's non-streaming timeout ceiling.
+const MAX_OUTPUT_TOKENS = 16000;
 
 function makeAnthropicModel(
   anthropic: Anthropic,
@@ -1045,9 +1049,9 @@ function makeAnthropicModel(
 
       const turn: TurnFn = async (messages) => {
         const completion = await anthropic.messages.create({
-          model: "claude-sonnet-4-5",
+          model: reviewModel(),
           max_tokens: MAX_OUTPUT_TOKENS,
-          temperature: 0,
+          ...samplingFor(reviewModel()),
           system: systemPrompt,
           messages: messages as Anthropic.MessageParam[],
           // Omit the key entirely when there is nothing to offer. An empty
@@ -1089,9 +1093,8 @@ function makeAdjudicatorModel(anthropic: Anthropic): AdjudicatorModel {
   return {
     async adjudicate({ systemPrompt, userPrompt }) {
       const completion = await anthropic.messages.create({
-        model: process.env.REVIEWER_ADJUDICATION_MODEL ?? "claude-haiku-4-5",
-        max_tokens: 512,
-        temperature: 0,
+        model: adjudicationModel(),
+        ...shortCallSettings(adjudicationModel(), 512),
         system: systemPrompt,
         messages: [{ role: "user", content: userPrompt }],
       });
@@ -1106,9 +1109,8 @@ function makeTriageModel(anthropic: Anthropic): TriageModel {
   return {
     async triage({ prompt }) {
       const completion = await anthropic.messages.create({
-        model: process.env.REVIEWER_TRIAGE_MODEL ?? "claude-haiku-4-5",
-        max_tokens: 1024,
-        temperature: 0,
+        model: triageModel(),
+        ...shortCallSettings(triageModel(), 1024),
         messages: [{ role: "user", content: prompt }],
       });
       return completion.content

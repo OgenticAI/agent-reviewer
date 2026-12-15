@@ -1,10 +1,12 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_FAST_MODEL,
   DEFAULT_REVIEW_MODEL,
   adjudicationModel,
+  loopRequest,
+  refusalReason,
   reviewModel,
   samplingFor,
   shortCallSettings,
@@ -56,6 +58,49 @@ describe("sampling and short-call settings", () => {
     expect(shortCallSettings("claude-haiku-5-5", 512)).toEqual({ max_tokens: 512, thinking: { type: "disabled" } });
     expect(shortCallSettings("claude-haiku-4-5", 512)).toEqual({ max_tokens: 512, temperature: 0 });
     expect(shortCallSettings("claude-sonnet-5-5", 512)).toEqual({ max_tokens: 4096 });
+  });
+
+  it("sends no temperature to Opus 4.7 or 4.8, which reject it", () => {
+    expect(samplingFor("claude-opus-4-6")).toEqual({ temperature: 0 });
+    expect(samplingFor("claude-opus-4-7")).toEqual({});
+    expect(samplingFor("claude-opus-4-8")).toEqual({});
+    expect(shortCallSettings("claude-opus-4-8", 512)).toEqual({ max_tokens: 4096 });
+  });
+});
+
+describe("loop requests and refusals", () => {
+  const dropBlock = { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } };
+
+  it("asks Claude 5.x to drop invalidated thinking, and Sonnet 5.5 to fall back on a refusal", () => {
+    expect(loopRequest("claude-sonnet-5-5")).toEqual({
+      body: { thinking: dropBlock, fallbacks: "default" },
+      options: { headers: { "anthropic-beta": "thinking-binding-controls-2026-08-01,server-side-fallback-2026-07-01" } },
+    });
+    // Haiku 5.5 runs the history check but has no server-side fallback.
+    expect(loopRequest("claude-haiku-5-5")).toEqual({
+      body: { thinking: dropBlock },
+      options: { headers: { "anthropic-beta": "thinking-binding-controls-2026-08-01" } },
+    });
+    expect(loopRequest("claude-sonnet-4-6")).toEqual({ body: {}, options: { headers: {} } });
+  });
+
+  it("names the model and category of a refusal, and nothing else", () => {
+    expect(refusalReason({ model: "claude-sonnet-5-5", stop_reason: "end_turn" })).toBeUndefined();
+    expect(refusalReason({ model: "claude-sonnet-5-5", stop_reason: "refusal", stop_details: { category: "cyber" } })).toBe(
+      'claude-sonnet-5-5 declined the request (stop_reason "refusal", category "cyber")',
+    );
+    expect(refusalReason({ model: "claude-haiku-5-5", stop_reason: "refusal", stop_details: null })).toBe(
+      'claude-haiku-5-5 declined the request (stop_reason "refusal")',
+    );
+  });
+
+  it("every Claude call in src checks for a refusal", () => {
+    for (const file of readdirSync("src", { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".ts")) continue;
+      const text = readFileSync(`src/${file}`, "utf8");
+      const calls = text.split(".messages.create(").length - 1;
+      expect(text.split("refusalReason(").length - 1, file).toBeGreaterThanOrEqual(calls);
+    }
   });
 });
 

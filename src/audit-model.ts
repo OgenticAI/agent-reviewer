@@ -132,7 +132,7 @@ function openedFrom(transcript: ReadonlyArray<{ name: string; input: unknown }>)
 
 import type { UsageMeter } from "./engine/audit/usage.js";
 import type { ModelCallFailures } from "./engine/audit/model-failures.js";
-import { reviewModel, samplingFor } from "./models.js";
+import { loopRequest, refusalReason, reviewModel, samplingFor } from "./models.js";
 
 export interface AuditModelOptions {
   /**
@@ -240,6 +240,8 @@ async function runOnce(
 ) {
   const registry = makeRegistry(bound);
   const tools = toolDefinitions(registry);
+  const model = options.model ?? AUDIT_MODEL;
+  const extra = loopRequest(model);
 
   const turn: TurnFn = async (messages, turnOptions) => {
     // Withheld only for the loop's closing turn. Offering tools to a model
@@ -248,17 +250,21 @@ async function runOnce(
     const offerTools = turnOptions?.tools !== false;
     let completion: Anthropic.Message;
     try {
-      completion = await options.anthropic.messages.create({
-        model: options.model ?? AUDIT_MODEL,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        // Zero where the model allows it, so two runs over an unchanged tree can
-        // be compared. Claude 5.x models reject non-default sampling, so on those
-        // run-to-run noise can show up as findings that come and go.
-        ...samplingFor(options.model ?? AUDIT_MODEL),
-        system: systemPrompt,
-        messages: withCachedPrefix(messages),
-        ...(tools && offerTools ? { tools: tools as Anthropic.Messages.ToolUnion[] } : {}),
-      });
+      completion = await options.anthropic.messages.create(
+        {
+          model,
+          max_tokens: MAX_OUTPUT_TOKENS,
+          // Zero where the model allows it, so two runs over an unchanged tree can
+          // be compared. Claude 5.x models reject non-default sampling, so on those
+          // run-to-run noise can show up as findings that come and go.
+          ...samplingFor(model),
+          ...extra.body,
+          system: systemPrompt,
+          messages: withCachedPrefix(messages),
+          ...(tools && offerTools ? { tools: tools as Anthropic.Messages.ToolUnion[] } : {}),
+        },
+        extra.options,
+      );
     } catch (error) {
       // Counted and rethrown. The throw still has to reach whoever asked for
       // the call, because each caller already turns it into the right kind of
@@ -270,6 +276,13 @@ async function runOnce(
     // Before anything can throw on the response shape: an unmeasured call is
     // recorded as unmeasured, never dropped.
     options.meter?.record(completion);
+    // A declined request is a failed call, not an answer: its content is empty
+    // or cut off. Counted and thrown, like an error from the request itself.
+    const refused = refusalReason(completion);
+    if (refused) {
+      options.failures?.record(refused);
+      throw new Error(refused);
+    }
     return { content: completion.content, stopReason: completion.stop_reason };
   };
 

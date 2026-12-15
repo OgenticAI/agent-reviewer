@@ -58,7 +58,15 @@ import { renderLintComment } from "./render/lint-comment.js";
 import { classifySkip, renderSkipComment } from "./render/skip-comment.js";
 import { decideSkipGate, parseChecklistPolicy } from "./pr/protection/skip-gate.js";
 import { LINT_COMMENT_MARKER, REVIEWER_VERSION } from "./version.js";
-import { adjudicationModel, reviewModel, samplingFor, shortCallSettings, triageModel } from "./models.js";
+import {
+  adjudicationModel,
+  loopRequest,
+  refusalReason,
+  reviewModel,
+  samplingFor,
+  shortCallSettings,
+  triageModel,
+} from "./models.js";
 import {
   applyOverride,
   CHECK_NAME,
@@ -1047,17 +1055,24 @@ function makeAnthropicModel(
         : [];
       const tools = [...clientTools, ...serverTools] as Anthropic.Messages.ToolUnion[];
 
+      const extra = loopRequest(reviewModel());
       const turn: TurnFn = async (messages) => {
-        const completion = await anthropic.messages.create({
-          model: reviewModel(),
-          max_tokens: MAX_OUTPUT_TOKENS,
-          ...samplingFor(reviewModel()),
-          system: systemPrompt,
-          messages: messages as Anthropic.MessageParam[],
-          // Omit the key entirely when there is nothing to offer. An empty
-          // array still advertises a tool-using posture to the model.
-          ...(tools.length > 0 ? { tools } : {}),
-        });
+        const completion = await anthropic.messages.create(
+          {
+            model: reviewModel(),
+            max_tokens: MAX_OUTPUT_TOKENS,
+            ...samplingFor(reviewModel()),
+            ...extra.body,
+            system: systemPrompt,
+            messages: messages as Anthropic.MessageParam[],
+            // Omit the key entirely when there is nothing to offer. An empty
+            // array still advertises a tool-using posture to the model.
+            ...(tools.length > 0 ? { tools } : {}),
+          },
+          extra.options,
+        );
+        const refused = refusalReason(completion);
+        if (refused) throw new Error(refused);
         return { content: completion.content, stopReason: completion.stop_reason };
       };
 
@@ -1098,6 +1113,8 @@ function makeAdjudicatorModel(anthropic: Anthropic): AdjudicatorModel {
         system: systemPrompt,
         messages: [{ role: "user", content: userPrompt }],
       });
+      const refused = refusalReason(completion);
+      if (refused) throw new Error(refused);
       return completion.content
         .map((block) => (block.type === "text" ? block.text : ""))
         .join("");
@@ -1113,6 +1130,8 @@ function makeTriageModel(anthropic: Anthropic): TriageModel {
         ...shortCallSettings(triageModel(), 1024),
         messages: [{ role: "user", content: prompt }],
       });
+      const refused = refusalReason(completion);
+      if (refused) throw new Error(refused);
       return completion.content
         .map((block) => (block.type === "text" ? block.text : ""))
         .join("");

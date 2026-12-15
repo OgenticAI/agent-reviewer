@@ -226,13 +226,25 @@ inputs:
       count by finding evidence; it can never manufacture a PASS from silence.
     required: false
     default: "false"
+  review_model:
+    description: >-
+      Model for the main UAT verdict and the auto-patch pass. Empty uses the
+      default in src/models.ts (DEFAULT_REVIEW_MODEL). Pass the org variable
+      vars.REVIEWER_MODEL here to switch every repo with one setting.
+    required: false
+    default: ""
   adjudication_model:
     description: >-
-      Model used for the adjudication pass. Defaults to a Haiku-class model —
-      the job is one narrow binary question over already-gathered evidence, not
-      a second full review.
+      Model used for the adjudication pass. Empty uses DEFAULT_FAST_MODEL in
+      src/models.ts (a Haiku-class model): the job is one narrow binary
+      question over already-gathered evidence, not a second full review.
     required: false
-    default: "claude-haiku-4-5"
+    default: ""
+  triage_model:
+    description: >-
+      Model for the triage pass. Empty uses DEFAULT_FAST_MODEL in src/models.ts.
+    required: false
+    default: ""
   auto_patch:
     description: >-
       When 'true' AND the verdict has at least one FAIL item flagged
@@ -309,6 +321,8 @@ runs:
         REVIEWER_INCREMENTAL_MIN_MINUTES: ${{ inputs.incremental_min_minutes }}
         REVIEWER_ADJUDICATION: ${{ inputs.adjudication }}
         REVIEWER_ADJUDICATION_MODEL: ${{ inputs.adjudication_model }}
+        REVIEWER_MODEL: ${{ inputs.review_model }}
+        REVIEWER_TRIAGE_MODEL: ${{ inputs.triage_model }}
         PR_URL: ${{ github.event.pull_request.html_url }}
         VERDICT_PATH: ${{ runner.temp }}/verdict.json
       run: |
@@ -445,7 +459,8 @@ runs:
       with:
         anthropic_api_key: ${{ inputs.anthropic_api_key }}
         github_token: ${{ steps.app_token.outputs.token }}
-        model: "claude-sonnet-4-5"
+        # Fallback must equal DEFAULT_REVIEW_MODEL in src/models.ts (tests/models.test.ts checks).
+        model: ${{ inputs.review_model || 'claude-sonnet-5-5' }}
         prompt: |
           The OgenticAI Reviewer flagged the following UAT items on PR
           #${{ github.event.pull_request.number }} as mechanically fixable

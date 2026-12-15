@@ -128,7 +128,7 @@ export interface RateCard {
  * invoice, which volume terms and prepaid credits can move away from list.
  *
  * Note on cache writes — Anthropic prices a 5-minute write and a 1-hour write
- * differently ($3.75 and $6.00 for this model). The API's
+ * differently (1.25x and 2x input). The API's
  * `cache_creation_input_tokens` does not say which TTL applied, so this uses
  * the 5-minute rate. That is correct rather than merely a default: the engine
  * marks exactly one breakpoint, in `withCachedPrefix`, and it asks for
@@ -137,9 +137,16 @@ export interface RateCard {
  * two apart. Change the rate in the same commit that changes the TTL.
  */
 export const DEFAULT_RATE_CARD: RateCard = {
-  source: "platform.claude.com/docs/en/models/sonnet-4-5/overview",
-  retrievedAt: "2026-08-26",
+  source: "platform.claude.com/docs/en/about-claude/pricing",
+  retrievedAt: "2026-12-14",
   rates: {
+    "claude-sonnet-5-5": {
+      inputPerMTok: 2,
+      outputPerMTok: 10,
+      cacheWritePerMTok: 2.5,
+      cacheReadPerMTok: 0.1,
+    },
+    // Retired 2026-11-30. Kept so usage reports from earlier runs still price.
     "claude-sonnet-4-5": {
       inputPerMTok: 3,
       outputPerMTok: 15,

@@ -34,14 +34,15 @@ import type { VerifierModel, VerifyRequest, VerifierVerdict, Outcome } from "./e
 /**
  * The model for both stages.
  *
- * One model, not a cheap investigator and an expensive verifier. The whole
+ * Set by REVIEWER_MODEL (see models.ts). One model, not a cheap investigator and an expensive verifier. The whole
  * design rests on the verifier being able to overturn the investigator, and a
  * weaker verifier would rubber-stamp rather than refute — the failure would
  * look like high confidence, which is the worst shape for it to take.
  */
-export const AUDIT_MODEL = "claude-sonnet-4-5";
+export const AUDIT_MODEL = reviewModel();
 
-const MAX_OUTPUT_TOKENS = 8192;
+// Raised from 8192: current models think by default and thinking counts here.
+const MAX_OUTPUT_TOKENS = 16000;
 
 /**
  * Iterations per question. Higher than the review path's default because an
@@ -131,6 +132,7 @@ function openedFrom(transcript: ReadonlyArray<{ name: string; input: unknown }>)
 
 import type { UsageMeter } from "./engine/audit/usage.js";
 import type { ModelCallFailures } from "./engine/audit/model-failures.js";
+import { reviewModel, samplingFor } from "./models.js";
 
 export interface AuditModelOptions {
   /**
@@ -249,10 +251,10 @@ async function runOnce(
       completion = await options.anthropic.messages.create({
         model: options.model ?? AUDIT_MODEL,
         max_tokens: MAX_OUTPUT_TOKENS,
-        // Zero, so that two runs over an unchanged tree can be compared. The
-        // report is diffed against the previous audit; sampling noise would show
-        // up there as findings that came and went.
-        temperature: 0,
+        // Zero where the model allows it, so two runs over an unchanged tree can
+        // be compared. Claude 5.x models reject non-default sampling, so on those
+        // run-to-run noise can show up as findings that come and go.
+        ...samplingFor(options.model ?? AUDIT_MODEL),
         system: systemPrompt,
         messages: withCachedPrefix(messages),
         ...(tools && offerTools ? { tools: tools as Anthropic.Messages.ToolUnion[] } : {}),

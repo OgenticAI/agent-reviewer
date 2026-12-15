@@ -82,6 +82,7 @@ jobs:
         uses: ./.github/actions/review
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          review_model: ${{ vars.REVIEWER_MODEL }}
           github_app_id: ${{ secrets.OGENTICAI_REVIEWER_APP_ID }}
           github_app_private_key: ${{ secrets.OGENTICAI_REVIEWER_APP_KEY }}
           linear_api_token: ${{ secrets.LINEAR_API_TOKEN }}

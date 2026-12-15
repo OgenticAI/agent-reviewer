@@ -1,0 +1,34 @@
+name: Reviewer model check
+
+# Fails when the reviewer's configured model is no longer served, or when a
+# newer Sonnet or Haiku exists. claude-sonnet-4-5 was retired on 2026-11-30 and
+# every review across the org errored until someone noticed by hand; this is
+# the clock that makes that loud. A "newer model" failure is a prompt to
+# decide, not an automatic switch: see src/models.ts for why we pin.
+
+on:
+  schedule:
+    # Mondays 08:00 UTC.
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  models:
+    name: models served and current
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Check models
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Same overrides consumers pass, so the check tests what actually runs.
+          REVIEWER_MODEL: ${{ vars.REVIEWER_MODEL }}
+        run: npx tsx scripts/check-models.ts

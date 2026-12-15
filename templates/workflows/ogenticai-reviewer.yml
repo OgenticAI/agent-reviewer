@@ -34,6 +34,9 @@ jobs:
           github_app_id: ${{ secrets.OGENTICAI_REVIEWER_APP_ID }}
           github_app_private_key: ${{ secrets.OGENTICAI_REVIEWER_APP_KEY }}
           linear_api_token: ${{ secrets.LINEAR_API_TOKEN }}
+          # Model: empty org variable → the reviewer's built-in default. Set the
+          # REVIEWER_MODEL org variable to move every repo to a new model at once.
+          review_model: ${{ vars.REVIEWER_MODEL }}
           # Auto-patch: when the model flags a FAIL as mechanically fixable,
           # open a draft PR with the suggested fix. Off by default — flip to
           # "true" once you trust the verdicts on this repo.

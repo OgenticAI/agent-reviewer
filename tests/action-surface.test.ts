@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
+import ts from "typescript";
 import { readFileSync, existsSync } from "node:fs";
+import { builtinModules } from "node:module";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -7,8 +9,8 @@ import { fileURLToPath } from "node:url";
  * What the consumed Action actually loads.
  *
  * `.github/actions/review` is pinned at `@v2` by roughly twenty repositories.
- * It runs `npm ci --omit=dev=false` against this package.json and then invokes
- * the review entrypoint — so anything that entrypoint can reach, and every
+ * It runs `npm ci --omit=dev` against this package.json and then invokes the
+ * review entrypoint, so anything that entrypoint can reach, and every runtime
  * dependency this package declares, lands in someone else's CI.
  *
  * The audit engine is an internal tool. It is a separate `bin`, the Action
@@ -40,6 +42,20 @@ function localImports(file: string): string[] {
       return existsSync(asTs) ? asTs : resolve(dirname(file), spec);
     })
     .filter((path) => existsSync(path));
+}
+
+/**
+ * The npm package behind every bare import specifier in a file. This uses
+ * TypeScript's own pre-parser, because a regex also matches prose such as
+ * `from "something we read"` in a comment.
+ */
+function packageImports(file: string): string[] {
+  const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
+  return importedFiles
+    .map(({ fileName }) => fileName)
+    .filter((spec) => !spec.startsWith(".") && !spec.startsWith("/"))
+    .map((spec) => spec.split("/").slice(0, spec.startsWith("@") ? 2 : 1).join("/"))
+    .filter((name) => !name.startsWith("node:") && !builtinModules.includes(name));
 }
 
 /** Everything the entrypoint can reach, transitively. */
@@ -91,10 +107,11 @@ describe("what consumers are made to install", () => {
   const declared = { ...pkg.dependencies, ...pkg.devDependencies };
 
   /**
-   * The Action runs `npm ci --omit=dev=false`, so devDependencies install too.
-   * A local path or a git URL resolves on the machine that wrote it and fails
-   * in every consumer's CI — and `agent-reviewer` is public while several
-   * OgenticAI packages are not, so "it works here" is not evidence.
+   * The Action installs only `dependencies`, but this repo's own CI and every
+   * contributor install devDependencies too. A local path or a git URL
+   * resolves on the machine that wrote it and fails everywhere else, and
+   * `agent-reviewer` is public while several OgenticAI packages are not, so
+   * "it works here" is not evidence.
    */
   it("declares no dependency that only resolves on our own machines", () => {
     const unresolvable = Object.entries(declared)
@@ -109,5 +126,36 @@ describe("what consumers are made to install", () => {
   it("declares no package from a private OgenticAI scope", () => {
     const privateScoped = Object.keys(declared).filter((name) => name.startsWith("@ogenticai/"));
     expect(privateScoped).toEqual([]);
+  });
+
+  // The Action installs with `npm ci --omit=dev`, so a consumer's runner has
+  // only `dependencies`. Whatever the review entrypoint imports, and whatever
+  // tool the Action starts through npx, must be one of them. A missing tool
+  // does not fail loudly: in CI, npx fetches the newest release from the
+  // registry instead, unpinned by the lockfile, on every run.
+  const runtime = new Set(Object.keys(pkg.dependencies ?? {}));
+  const action = readFileSync(join(ROOT, ".github", "actions", "review", "action.yml"), "utf8");
+
+  it("installs only runtime dependencies on the consumer's runner", () => {
+    // `--omit=dev=false` is not a value npm accepts: it warns, ignores the
+    // flag and installs devDependencies anyway.
+    expect(action).toMatch(/npm ci --omit=dev(?![=\w])/);
+  });
+
+  it("every package the review entrypoint imports is a runtime dependency", () => {
+    const imported = [
+      ...new Set([ACTION_ENTRY, ...reachableFrom(ACTION_ENTRY)].flatMap(packageImports)),
+    ];
+    // Proves the scan finds bare imports at all, like the traversal check above.
+    expect(imported).toContain("zod");
+    expect(imported.filter((name) => !runtime.has(name))).toEqual([]);
+  });
+
+  it("every tool the Action starts with npx is a runtime dependency", () => {
+    const tools = [...action.matchAll(/\bnpx\s+([^\s-]\S*)/g)].flatMap((m) =>
+      m[1] ? [m[1]] : [],
+    );
+    expect(tools).toContain("tsx");
+    expect(tools.filter((tool) => !runtime.has(tool))).toEqual([]);
   });
 });

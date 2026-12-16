@@ -293,7 +293,10 @@ runs:
       working-directory: ${{ github.action_path }}/../../..
       # The Action lives inside the agent-reviewer repo; its package.json is
       # the runtime. `npm ci` is fine because we ship a committed lockfile.
-      run: npm ci --omit=dev=false --silent
+      # `--omit=dev` keeps the test and lint toolchain off the consumer's
+      # runner: only `dependencies` install, and `tsx`, which starts the
+      # review, is one of them. tests/action-surface.test.ts holds this.
+      run: npm ci --omit=dev --silent
 
     - name: Run review
       id: review
